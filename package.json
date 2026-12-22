@@ -1,0 +1,6 @@
+{
+  "name": "derivs-dashboard",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test", "collect": "node collect.mjs --out out" }
+}
