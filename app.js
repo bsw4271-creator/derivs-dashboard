@@ -1,7 +1,7 @@
 import { MODE, DATA } from './config.js';
 import { ASSETS, GROUPS, VENUES, byId } from './lib/assets.js';
 import { makeClient, currentBoard, assetHistory, okxLiquidations, alignLiq, deribitChain } from './lib/sources.js';
-import { analyze, REGIME_TEXT } from './lib/analyze.js';
+import { analyze, REGIME_TEXT, modelBars, oiChange } from './lib/analyze.js';
 import { fromDeribit, unpackOcc, optionSummary, compactChain } from './lib/options.js';
 import { unseal } from './lib/seal.js';
 import { signalRow, FIELDS } from './lib/signals.js';
@@ -12,7 +12,7 @@ const $ = (id) => document.getElementById(id);
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('derivs.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('derivs.' + k, JSON.stringify(v)); } catch { /* 저장이 막힌 환경 */ } } };
 const client = makeClient({ timeout: 12000, retries: 1, wait: 700 });
 const TABS = ['liq', 'oi', 'options', 'board', 'bots'];
-const st = { id: byId[store.get('id')] ? store.get('id') : 'BTC', hours: store.get('hours', 168), tab: 'liq', live: MODE === 'live', board: null, boardAt: 0, hist: new Map(), opt: new Map(), done: new Map(), signals: null, hl: null, expiry: null, allStrikes: false, sort: ['oiUsd', -1], busy: 0 };
+const st = { id: byId[store.get('id')] ? store.get('id') : 'BTC', hours: store.get('hours', 168), tab: 'liq', live: MODE === 'live', board: null, boardAt: 0, hist: new Map(), opt: new Map(), done: new Map(), flow: new Map(), signals: null, hl: null, expiry: null, allStrikes: false, sort: ['oiUsd', -1], busy: 0 };
 const exp = (d) => d.slice(5).split('-').map(Number).join('/'); // 만기일은 시차로 바꾸지 않고 현지 날짜 그대로
 const color = Object.fromEntries(VENUES.map(([v], i) => [v, `var(--v${i + 1})`])), vname = Object.fromEntries(VENUES);
 
@@ -209,20 +209,32 @@ function drawBoard() {
   const COLS = [['name', '종목'], ['price', '가격'], ['chg24hPct', '24시간'], ['oiUsd', 'OI'], ['oiChg24hPct', 'OI 24시간'], ['funding8hPct', '펀딩'], ['below', '아래 밀집'], ['above', '위 밀집'], ['pc', '풋/콜']];
   const rows = ASSETS.map((a) => {
     const r = st.done.has(a.id) || !st.signals ? rowOf(a.id) : st.signals.assets[a.id], p = boardPrice(a.id), usd = st.live ? Object.values(venuesOf(a.id)).reduce((s, v) => s + (v.usd || 0), 0) : null;
-    return { a, name: a.name, price: p?.px ?? r?.price, chg24hPct: p?.chg ?? r?.chg24hPct, oiUsd: usd || r?.oiUsd, oiChg24hPct: r?.oiChg24hPct, funding8hPct: r?.funding8hPct, b: r?.liqEst?.nearBelow, u: r?.liqEst?.nearAbove, below: r?.liqEst?.nearBelow?.distPct, above: r?.liqEst?.nearAbove?.distPct, pc: r?.options?.pcOi, weak: r?.liqEst?.skill < 0.15 };
+    return { a, name: a.name, price: p?.px ?? r?.price, chg24hPct: p?.chg ?? r?.chg24hPct, oiUsd: usd || r?.oiUsd, oiChg24hPct: st.done.has(a.id) || r?.oiChgVenues?.includes('binance') ? r?.oiChg24hPct : st.flow.get(a.id)?.v, funding8hPct: r?.funding8hPct, b: r?.liqEst?.nearBelow, u: r?.liqEst?.nearAbove, below: r?.liqEst?.nearBelow?.distPct, above: r?.liqEst?.nearAbove?.distPct, pc: r?.options?.pcOi, weak: r?.liqEst?.skill < 0.15 };
   });
   const [key, dir] = st.sort;
   rows.sort((x, y) => (key === 'name' ? x.name.localeCompare(y.name, 'ko') * -dir : ((x[key] ?? -Infinity) - (y[key] ?? -Infinity)) * dir));
   fill($('board-table'),
     h('thead', null, h('tr', null, COLS.map(([k, t]) => h('th', { 'aria-sort': k === key ? (dir < 0 ? 'descending' : 'ascending') : null }, h('button', { on: { click: () => { st.sort = [k, k === key ? -dir : -1]; drawBoard(); } } }, t, k === key && (dir < 0 ? ' ↓' : ' ↑')))))),
     h('tbody', null, rows.map((r) => h('tr', null, h('td', null, h('button', { style: 'min-height:32px;font-weight:600;text-align:left', on: { click: () => { pick(r.a.id); go('liq'); scrollTo({ top: 0 }); } } }, r.name)), h('td', null, fmtPx(r.price)), h('td', { class: tone(r.chg24hPct) }, fmtPct(r.chg24hPct)), h('td', null, fmtUsd(r.oiUsd)), h('td', null, fmtPct(r.oiChg24hPct)), h('td', null, r.funding8hPct == null ? '–' : fmtPct(r.funding8hPct, 3)), h('td', r.weak ? { class: 'dim' } : null, cell(r.b)), h('td', r.weak ? { class: 'dim' } : null, cell(r.u)), h('td', null, r.pc ?? '–')))));
-  $('board-note').textContent = st.calc ? `계산 중 ${st.calc}/${ASSETS.length}` : '';
+  $('board-note').textContent = st.calc ? `계산 중 ${Math.min(st.calc, ASSETS.length)}/${ASSETS.length}` : '';
 }
-// 수집기 자료가 없거나 오래됐으면 모든 종목을 이 기기에서 직접 계산한다
+// 수집기 자료가 없거나 오래됐으면 모든 종목을 이 기기에서 직접 계산한다.
+// 자료가 새것이면 OI 증감만 계산한다: GitHub 서버는 바이낸스를 못 읽어서 그 값을 줄 수 없다(짧은 이력만 받아 가볍다).
 async function fillBoard() {
-  if (!st.ready || !st.live || st.calc || (st.signals && Date.now() - Date.parse(st.signals.generatedAt) < 2 * 3600e3)) return;
-  const todo = ASSETS.filter((a) => !st.done.has(a.id))[Symbol.iterator](); st.calc = st.done.size;
-  await Promise.all([1, 2, 3, 4].map(async () => { for (const a of todo) { try { const x = await assetHistory(client, a, { hours: 720 }); if (!st.hist.has(a.id)) st.hist.set(a.id, x); result(a.id); } catch { /* 한 종목 실패는 건너뛴다 */ } st.calc = st.done.size; if (st.tab === 'board') drawBoard(); } }));
+  if (!st.ready || !st.live || st.calc) return;
+  const full = !st.signals || Date.now() - Date.parse(st.signals.generatedAt) > 2 * 3600e3;
+  const list = ASSETS.filter((a) => !st.done.has(a.id) && (full || !(Date.now() - st.flow.get(a.id)?.at < 1800e3))), todo = list[Symbol.iterator]();
+  if (!list.length) return;
+  st.calc = ASSETS.length - list.length + 1; drawBoard();
+  await Promise.all([1, 2, 3, 4].map(async () => {
+    for (const a of todo) {
+      try {
+        const x = await assetHistory(client, a, { hours: full ? 720 : 50 });
+        if (full) { if (!st.hist.has(a.id)) st.hist.set(a.id, x); result(a.id); } else if (x.oi.binance) st.flow.set(a.id, { at: Date.now(), v: oiChange(modelBars(x, venuesOf(a.id)), 24) });
+      } catch { /* 한 종목 실패는 건너뛴다 */ }
+      st.calc++; if (st.tab === 'board') drawBoard();
+    }
+  }));
   st.calc = 0; if (st.tab === 'board') drawBoard();
 }
 

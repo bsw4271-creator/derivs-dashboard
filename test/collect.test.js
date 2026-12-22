@@ -47,6 +47,10 @@ test('바이낸스·바이비트가 막힌 서버에서도 돌아가고, 빠진 
   const dir = tmp(), s = await collect({ c: mk({ blocked: ['binance', 'bybit'] }), out: dir, ...quiet });
   assert.equal(s.sources.binance, 'blocked'); assert.deepEqual(s.assets.BTC.coverage, ['gate', 'okx', 'bitget', 'hyperliquid']); assert.ok(s.assets.BTC.liqEst.below.length > 0);
   assert.equal(J(dir, 'asset/BTC.json').candleVenue, 'gate');
+  // 바이낸스가 빠진 OI 증감으로는 흐름을 말하지 않는다
+  assert.ok(Object.values(s.assets).every((a) => a.regime === null && !a.oiChgVenues.includes('binance')));
+  const brief = fs.readFileSync(path.join(dir, 'brief.txt'), 'utf8').split('\n'); assert.match(brief[0], /증감과 흐름은 싣지 않음/); assert.ok(!brief[1].includes('흐름')); assert.equal(brief[2].split(' | ').length, brief[1].split(' | ').length);
+  const all = tmp(), f = await collect({ c: mk(), out: all, ...quiet }); assert.ok(f.assets.BTC.regime); const b2 = fs.readFileSync(path.join(all, 'brief.txt'), 'utf8').split('\n'); assert.ok(b2[1].includes('흐름')); assert.equal(b2[2].split(' | ').length, b2[1].split(' | ').length);
 });
 test('두 번째 실행: 기록은 쌓이고, OKX 청산은 이어 붙는다', async () => {
   const dir = tmp(); await collect({ c: mk(), out: dir, ...quiet });
