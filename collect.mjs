@@ -10,6 +10,7 @@ import { makeClient, currentBoard, assetHistory, okxLiquidations, deribitChain, 
 import { analyze, hlMap } from './lib/analyze.js';
 import { fromDeribit, fromOcc, packOcc, unpackOcc, optionSummary, compactChain } from './lib/options.js';
 import { seal, unseal, newSalt } from './lib/seal.js';
+import { parseHistory, runStudy } from './lib/study.js';
 import { scanHyperliquid } from './lib/hlscan.js';
 import { buildSignals, signalRow, briefText, historyRow, HISTORY_HEAD, sig } from './lib/signals.js';
 
@@ -65,11 +66,12 @@ export async function collect({ c, out, assets = ASSETS, hl = true, accounts = 6
 
   // 미국 주식 옵션: OCC. 재배포할 수 없는 자료라 암호문구(pass)가 있으면 us/에 잠가서만 저장하고, 없으면 아예 읽지 않는다.
   // full은 내 PC에서만 볼 때 쓴다(잠그지 않음). OI는 하루 한 번 바뀌므로 6시간마다 새로 받는다.
+  let usHistory = {};
   if (pass || full) {
     const salt = newSalt(), lock = !full, sum = {}, bad = [];
     const put = async (f, x) => write(f, lock ? await seal(pass, x, salt) : x);
     const get = async (f) => { const x = await read(f); try { return x?.sealed ? await unseal(pass, x) : x; } catch { return null; } }; // 문구를 바꿨으면 새로 받는다
-    const history = (await get('us/history.json')) ?? {};
+    const history = usHistory = (await get('us/history.json')) ?? {};
     await pool(assets.filter((a) => a.occ && spot(a.id)), 2, async (a) => {
       const f = `us/${a.id}.json`; let d = await get(f), fresh = false;
       if (!d || now - Date.parse(d.asOf) >= 6 * H) {
@@ -79,7 +81,7 @@ export async function collect({ c, out, assets = ASSETS, hl = true, accounts = 6
       if (!s) return;
       sum[a.id] = s;
       if (!lock) options.set(a.id, s);
-      if (fresh) history[a.id] = [...(history[a.id] ?? []).filter((x) => x[0] !== iso.slice(0, 10)), [iso.slice(0, 10), sig(spot(a.id), 6), s.pcOi, s.week.expiry, s.week.maxPain, s.callWall45d, s.putWall45d]];
+      if (fresh) history[a.id] = [...(history[a.id] ?? []).filter((x) => x[0].slice(0, 10) !== iso.slice(0, 10)), [`${iso.slice(0, 16)}Z`, sig(spot(a.id), 6), s.pcOi, s.week.expiry, s.week.maxPain, s.callWall45d, s.putWall45d]];
     });
     await put('us/summary.json', { t: now, assets: sum });
     await put('us/history.json', history);
@@ -96,7 +98,7 @@ export async function collect({ c, out, assets = ASSETS, hl = true, accounts = 6
         const v = board.venues.hyperliquid?.[a.id];
         if (!v || !scan.pos[a.hl]?.length || !spot(a.id)) continue;
         const m = hlMap(scan.pos[a.hl], v.px, v.oi), k = a.hlScale ? spot(a.id) / v.px : 1, fix = (l) => l.map((x) => ({ ...x, price: x.price * k }));
-        hlOut[a.id] = { ...m, bins: m.bins.map((b) => [sig(b[0] * k), b[1], b[2], b[3]]), below: fix(m.below), above: fix(m.above), asOf: new Date(scan.t).toISOString() };
+        hlOut[a.id] = { ...m, bins: m.bins.map((b) => [sig(b[0] * k), b[1], b[2], b[3]]), below: fix(m.below), above: fix(m.above), nearBelow: m.nearBelow && fix([m.nearBelow])[0], nearAbove: m.nearAbove && fix([m.nearAbove])[0], asOf: new Date(scan.t).toISOString() };
       }
       status.hlScan = `ok (${scan.accounts}개 계정, 실패 ${scan.fail})`;
     } catch (e) { status.hlScan = e.kind || e.message; }
@@ -114,8 +116,16 @@ export async function collect({ c, out, assets = ASSETS, hl = true, accounts = 6
   for (const r of rows) await write(`signals/${r.id}.json`, { schema: signals.schema, generatedAt: signals.generatedAt, notice: signals.notice, ...r });
   for (const [id, d] of done) await write(`asset/${id}.json`, slimHistory(d.hist, d.venues, now));
   const month = `history/${new Date(now).toISOString().slice(0, 7)}.csv`, file = path.join(out, month);
-  const old = await fs.readFile(file, 'utf8').catch(() => '');
-  await write(month, (old || HISTORY_HEAD + '\n') + rows.map((r) => historyRow(now, r)).join('\n') + '\n');
+  const old = (await fs.readFile(file, 'utf8').catch(() => '')).replace(/^.*\n/, ''); // 첫 줄(항목 이름)은 늘 지금 것으로 쓴다
+  await write(month, HISTORY_HEAD + '\n' + old + rows.map((r) => historyRow(now, r)).join('\n') + '\n');
+
+  // 6) 하루 한 번, 쌓인 기록이 가격을 맞혔는지 잰다. 실패해도 수집에는 영향을 주지 않는다.
+  try {
+    if (!(now - Date.parse((await read('study.json'))?.asOf) < 20 * H)) {
+      const dir = path.join(out, 'history'), files = (await fs.readdir(dir)).sort().slice(-2), recs = (await Promise.all(files.map((f) => fs.readFile(path.join(dir, f), 'utf8')))).flatMap(parseHistory);
+      await write('study.json', runStudy({ rows: recs, us: usHistory, bars: Object.fromEntries([...done].map(([id, d]) => [id, d.hist.bars])), now }));
+    }
+  } catch (e) { log('시험을 건너뜀:', e.message); }
   return signals;
 }
 

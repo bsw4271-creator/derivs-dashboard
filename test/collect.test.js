@@ -88,6 +88,17 @@ test('잠그고 열기', async () => {
   const data = { 한글: [1, 2.5, null], big: 'x'.repeat(50000) }, box = await seal('문구', data);
   assert.deepEqual(await unseal('문구', box), data); assert.ok(JSON.stringify(box).length < 2000); assert.notEqual((await seal('문구', data)).ct, box.ct);
 });
+test('기록 항목이 늘어도 지난 줄을 지우지 않고, 하루 한 번 시험 결과를 남긴다', async () => {
+  const dir = tmp(), month = `history/${new Date(now).toISOString().slice(0, 7)}.csv`; fs.mkdirSync(path.join(dir, 'history'));
+  fs.writeFileSync(path.join(dir, month), 't,id,price\n2026-12-01T00:00Z,BTC,100\n');
+  await collect({ c: mk(), out: dir, ...quiet, hl: true, perSecond: 1000 });
+  const l = fs.readFileSync(path.join(dir, month), 'utf8').trim().split('\n'); assert.equal(l[0], HISTORY_HEAD); assert.equal(l[1], '2026-12-01T00:00Z,BTC,100'); assert.ok(l.length > 2);
+  const cols = HISTORY_HEAD.split(','), btc = l.slice(2).map((x) => x.split(',')).find((x) => x[1] === 'BTC'); assert.equal(btc.length, cols.length);
+  for (const k of ['putWall45d', 'callWall45d']) assert.ok(+btc[cols.indexOf(k)] > 0, k);
+  const st = J(dir, 'study.json'); assert.deepEqual(Object.keys(st.sources), ['est', 'whales', 'walls', 'maxPain']);
+  await collect({ c: mk(), out: dir, ...quiet, now: now + 3600e3 }); assert.equal(J(dir, 'study.json').asOf, st.asOf);
+  await collect({ c: mk(), out: dir, ...quiet, now: now + 21 * 3600e3 }); assert.notEqual(J(dir, 'study.json').asOf, st.asOf);
+});
 test('옵션·지갑 읽기가 모두 실패해도 나머지는 저장한다', async () => {
   const dir = tmp(), s = await collect({ c: mk({ blocked: ['deribit', 'occ'], hlPos: {} }), out: dir, ...quiet, pass: 'x' });
   assert.equal(s.assets.BTC.options, null); assert.equal(s.sources.deribit, 'blocked'); assert.equal(s.sources.occ, '실패'); assert.ok(s.assets.BTC.oiUsd > 0);
