@@ -8,10 +8,10 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # data 브랜치에 결과를 저장하는 데만 쓴다
+  contents: read # data 브랜치에 결과를 저장하는 데만 쓴다
 
 concurrency:
-  group: collect
+  group: collect-trial
   cancel-in-progress: false
 
 jobs:
@@ -31,18 +31,10 @@ jobs:
 
       - name: 수집
         env:
-          US_OPTIONS_KEY: ${{ secrets.US_OPTIONS_KEY }} # 없으면 미국 주식 옵션만 건너뛴다
-        run: node collect.mjs --out out
-
-      # data 브랜치에는 언제나 최신 자료 한 벌만 둔다(저장소가 계속 커지지 않게)
-      - name: 저장
-        env:
-          TOKEN: ${{ github.token }}
+          US_OPTIONS_KEY: trial-${{ github.run_id }}-throwaway # 없으면 미국 주식 옵션만 건너뛴다
         run: |
-          cd out
-          git init -q -b data
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -qm "자료 $(date -u +%FT%H:%MZ)"
-          git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
+          rm -rf out/us
+          S=$(date +%s); node collect.mjs --out out; echo "SEC=$(( $(date +%s)-S ))" >> "$GITHUB_ENV"
+
+      - name: 결과 요약 (저장 안 함)
+        run: node trial.mjs
