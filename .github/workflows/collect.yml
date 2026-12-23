@@ -2,7 +2,7 @@ name: 파생 데이터 수집
 
 on:
   schedule:
-    - cron: '7 * * * *' # 매시간 7분(UTC). GitHub 사정으로 몇 분에서 수십 분 늦을 수 있다
+    - cron: '7 * * * *' # 예비. GitHub 예약은 실제로 몇 시간에 한 번만 돈다. 매시 47분 실행은 cron-job.org가 workflow_dispatch로 깨운다
   push:
     branches: [main] # 코드를 병합하면 바로 한 번 수집
   workflow_dispatch:

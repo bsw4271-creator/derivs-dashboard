@@ -72,6 +72,8 @@ US_OPTIONS_KEY=암호문구 node read-us.mjs history   # 날짜별 기록
 
 `lib/assets.js`에서 줄을 추가하거나 지우면 화면과 수집기에 함께 반영됩니다. 바이낸스 선물 이름이 `티커USDT`인 종목이면 보통 한 줄로 끝납니다. 바이낸스에 없는 종목이면 `binance: false`를 함께 적으세요.
 
+2026-12-23에 모의 봇(routine desk sim)이 거래했는데 자료가 없던 10종목(TAO, NEAR, WLD, XMR, ENA, STRK, PLTR, KORU, DRAM, 은)을 더해 41종목이 됐습니다. 시험 결과를 보고 고른 것이 아니며, 새 종목의 기록은 이날부터 쌓입니다. 종목을 바꾸면 crypto-os-feed의 `docs/derivs-ref.md`와 `docs/desk-sim-derivs.md` 목록도 함께 고칩니다.
+
 ```js
 { id: 'PLTR', name: '팔란티어', group: 'us', profile: 'stock', hl: 'xyz:PLTR', occ: 'PLTR' },
 ```
@@ -89,6 +91,7 @@ node collect.mjs --out out --full                      # 옵션 표까지 잠그
 ## 멈췄을 때
 
 - 화면이 "저장본"이라고 나오면 그 인터넷에서 거래소가 막힌 것입니다. 수집기가 저장한 자료로 대신 보여 줍니다.
+- 매시 47분 실행은 **cron-job.org**가 깨웁니다(GitHub 자체 예약은 하루 몇 번만 돌아 예비로만 둡니다). 토큰은 GitHub의 `feed-trigger`이고 crypto-os-feed와 함께 씁니다. 토큰이 만료되면 두 곳이 같이 멈춥니다.
 - 봇 파일이 갱신되지 않으면 **Actions** 탭에서 빨간 표시를 확인하세요. 저장소에 오래 활동이 없으면 GitHub가 예약 실행을 끌 수 있고, 같은 탭에서 다시 켤 수 있습니다.
 - 어느 거래소를 읽었는지는 `data` 브랜치의 `status.json`에 있습니다.
 
