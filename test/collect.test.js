@@ -40,6 +40,7 @@ test('처음부터 끝까지: 봇 파일이 모두 만들어진다', async () =>
   assert.equal(b.hlWhales.below[0].distPct, -20); assert.equal(b.liqEst.calibratedBy, 'gate30d+okx');
   assert.equal(J(dir, 'signals/SKHYNIX.json').options, null);
   assert.ok(Math.abs(J(dir, 'signals/SPY.json').hlWhales.below[0].distPct + 10) < 0.01); // 지수 → ETF 단위 환산
+  const sp = JSON.parse(fs.readFileSync(path.join(dir, 'spark.json'), 'utf8')); assert.deepEqual(Object.keys(sp.assets).sort(), [...IDS].sort()); for (const v of Object.values(sp.assets)) assert.ok(v.length > 2 && v.length <= 43 && v.every((x) => x > 0));
   const brief = fs.readFileSync(path.join(dir, 'brief.txt'), 'utf8'); assert.equal(brief.trim().split('\n').length, 2 + IDS.length); assert.ok(brief.length < 2000);
   assert.ok(!JSON.stringify(s).includes('0x'), '지갑 주소가 새면 안 된다'); assert.ok(!/NaN|Infinity|undefined/.test(JSON.stringify(s) + brief));
 });

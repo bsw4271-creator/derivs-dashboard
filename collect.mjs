@@ -12,6 +12,7 @@ import { fromDeribit, fromOcc, packOcc, unpackOcc, optionSummary, compactChain }
 import { seal, unseal, newSalt } from './lib/seal.js';
 import { parseHistory, runStudy } from './lib/study.js';
 import { scanHyperliquid } from './lib/hlscan.js';
+import { sparkPoints } from './lib/layout.js';
 import { buildSignals, signalRow, briefText, historyRow, HISTORY_HEAD, sig } from './lib/signals.js';
 
 const H = 3600000;
@@ -115,6 +116,8 @@ export async function collect({ c, out, assets = ASSETS, hl = true, accounts = 6
   await write('liq-okx.json', liqStore);
   for (const r of rows) await write(`signals/${r.id}.json`, { schema: signals.schema, generatedAt: signals.generatedAt, notice: signals.notice, ...r });
   for (const [id, d] of done) await write(`asset/${id}.json`, slimHistory(d.hist, d.venues, now));
+  // 전체 표의 7일 추세선. 화면만 쓰는 작은 파일이다.
+  await write('spark.json', { t: now, stepHours: 4, assets: Object.fromEntries([...done].map(([id, d]) => [id, sparkPoints(d.hist.bars).map((x) => sig(x))])) });
   const month = `history/${new Date(now).toISOString().slice(0, 7)}.csv`, file = path.join(out, month);
   const old = (await fs.readFile(file, 'utf8').catch(() => '')).replace(/^.*\n/, ''); // 첫 줄(항목 이름)은 늘 지금 것으로 쓴다
   await write(month, HISTORY_HEAD + '\n' + old + rows.map((r) => historyRow(now, r)).join('\n') + '\n');

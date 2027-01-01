@@ -1,4 +1,5 @@
 import { h, s, fill, fmtPx, fmtUsd, fmtPct, fmtQty, full, md, kstHour } from './format.js';
+import { mapTiles, barCap } from './lib/layout.js';
 
 const H1 = 3600000;
 // light-dark()가 섞인 변수는 실제 색으로 풀어서 캔버스에 쓴다
@@ -36,9 +37,12 @@ function tooltip(el) {
     hide() { t.style.opacity = 0; },
   };
 }
+// 폰에서는 손을 떼도 값이 남아 있고, 다른 곳을 누르거나 화면을 밀면 사라진다
+let held = null;
+document.addEventListener('pointerdown', (e) => { if (held && !held.target.contains(e.target)) { held.leave(); held = null; } });
 function track(target, move, leave) {
-  target.addEventListener('pointermove', move); target.addEventListener('pointerdown', move);
-  target.addEventListener('pointerleave', leave); target.addEventListener('pointercancel', leave);
+  target.addEventListener('pointermove', move); target.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') held = { target, leave }; move(e); });
+  target.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch') leave(); }); target.addEventListener('pointercancel', leave);
 }
 const niceTicks = (lo, hi, n) => {
   const raw = (hi - lo) / n, p = 10 ** Math.floor(Math.log10(raw)), st = [1, 2, 2.5, 5, 10].find((k) => k * p >= raw) * p, out = [];
@@ -129,16 +133,56 @@ export function heatmap(el, d) {
   });
 }
 
+// 시간별 실제 청산. 가장 컸던 시간은 가리키지 않아도 보이게 적는다(폰에는 마우스가 없다).
 export function liqBars(el, rows) {
   mount(el, () => {
-    const W = el.clientWidth, { plot } = heatLayout(W), H = 118, n = rows.length, cw = plot / n, bw = Math.max(1, Math.min(18, cw - (cw > 4 ? 2 : 0.4)));
-    const mL = Math.max(1, ...rows.map((r) => r.l)), mS = Math.max(1, ...rows.map((r) => r.s)), mid = Math.max(24, Math.min(H - 24, (H * mS) / (mL + mS))), k = Math.min((mid - 4) / mS, (H - mid - 4) / mL);
-    const svg = s('svg', { height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': '시간별 실제 청산액. 위는 숏 청산, 아래는 롱 청산' });
-    rows.forEach((r, i) => { const x = (i + 0.5) * cw - bw / 2; if (r.s) svg.append(s('rect', { x, y: mid - 1 - r.s * k, width: bw, height: Math.max(0.5, r.s * k), fill: 'var(--up-fill)' })); if (r.l) svg.append(s('rect', { x, y: mid + 1, width: bw, height: Math.max(0.5, r.l * k), fill: 'var(--down-fill)' })); });
-    svg.append(s('line', { x1: 0, x2: plot, y1: mid, y2: mid, stroke: 'var(--line)' }), s('text', { x: plot + 8, y: 14 }, `숏 최대 ${fmtUsd(mS)}`), s('text', { x: plot + 8, y: H - 6 }, `롱 최대 ${fmtUsd(mL)}`));
-    fill(el, svg); const tip = tooltip(el);
-    track(svg, (e) => { const x = e.clientX - svg.getBoundingClientRect().left, i = Math.max(0, Math.min(n - 1, Math.floor(x / cw))), r = rows[i]; tip.show((i + 0.5) * cw, mid, full(r.t * H1), [['var(--up-fill)', `숏 ${fmtUsd(r.s)}`], ['var(--down-fill)', `롱 ${fmtUsd(r.l)}`]]); }, tip.hide);
+    const W = el.clientWidth, { plot } = heatLayout(W), H = 168, pad = 20, n = rows.length, cw = plot / n, bw = Math.max(1, Math.min(18, cw - (cw > 4 ? 2 : 0.4)));
+    const cap = barCap(rows.flatMap((r) => [r.l, r.s])), cut = (v) => Math.min(v, cap), best = (k) => rows.reduce((m, r, i) => (r[k] > (rows[m]?.[k] ?? 0) ? i : m), -1);
+    const iS = best('s'), iL = best('l'), mS = Math.max(cap * 0.12, cut(rows[iS]?.s ?? 0)), mL = Math.max(cap * 0.12, cut(rows[iL]?.l ?? 0)), k = (H - pad * 2 - 2) / (mS + mL), mid = pad + mS * k + 1;
+    const svg = s('svg', { height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': '시간별 실제 청산액. 위는 숏 청산, 아래는 롱 청산' }), bars = [];
+    rows.forEach((r, i) => {
+      const x = (i + 0.5) * cw - bw / 2, g = s('g');
+      for (const [v, up] of [[r.s, true], [r.l, false]]) if (v > 0) {
+        const hh = Math.max(0.5, cut(v) * k), y = up ? mid - 1 - hh : mid + 1;
+        g.append(s('rect', { x, y, width: bw, height: hh, fill: `var(--${up ? 'up' : 'down'}-fill)` }));
+        if (v > cap) { const yy = up ? y + 9 : y + hh - 9, e = Math.max(3, bw / 2 + 2); g.append(s('path', { d: `M${x + bw / 2 - e},${yy + 2}l${e * 2},-4`, stroke: 'var(--bg)', 'stroke-width': 3 })); } // 잘린 막대 표시
+      }
+      svg.append(g); bars.push(g);
+    });
+    svg.append(s('line', { x1: 0, x2: plot, y1: mid, y2: mid, stroke: 'var(--line)' }), s('text', { x: plot + 8, y: Math.max(pad + 10, mid - 8) }, '위: 숏 청산'), s('text', { x: plot + 8, y: Math.min(H - pad, mid + 18) }, '아래: 롱 청산'));
+    for (const [i, key, name, y] of [[iS, 's', '숏', 13], [iL, 'l', '롱', H - 5]]) if (i >= 0) {
+      const t = s('text', { y, style: 'fill:var(--ink);font-weight:600' }, `${md(rows[i].t * H1)} ${kstHour(rows[i].t * H1)}시 ${name} ${fmtUsd(rows[i][key])}`), x = (i + 0.5) * cw, half = 74;
+      t.setAttribute('x', Math.max(0, Math.min(plot, x < half ? 0 : x > plot - half ? plot : x))); t.setAttribute('text-anchor', x < half ? 'start' : x > plot - half ? 'end' : 'middle'); svg.append(t);
+    }
+    fill(el, svg); const tip = tooltip(el), dim = (on) => bars.forEach((g, i) => g.setAttribute('opacity', on == null || i === on ? 1 : 0.35));
+    track(svg, (e) => { const x = e.clientX - svg.getBoundingClientRect().left, i = Math.max(0, Math.min(n - 1, Math.floor(x / cw))), r = rows[i]; dim(i); tip.show((i + 0.5) * cw, mid, full(r.t * H1), [['var(--up-fill)', `숏 ${fmtUsd(r.s)}`], ['var(--down-fill)', `롱 ${fmtUsd(r.l)}`]]); }, () => { dim(null); tip.hide(); });
   });
+  return rows.some((r) => Math.max(r.l, r.s) > barCap(rows.flatMap((q) => [q.l, q.s])));
+}
+
+// 롱·숏 비율 막대 하나
+export const split = (long, short, cls = '') => h('div', { class: `split ${cls}`, role: 'img', 'aria-label': `롱 ${Math.round((long / (long + short || 1)) * 100)}%, 숏 ${Math.round((short / (long + short || 1)) * 100)}%` }, long > 0 && h('i', { class: 'l', style: `flex:${long}` }), short > 0 && h('i', { class: 's', style: `flex:${short}` }));
+
+// 전체 종목 지도: 칸 크기 = 미결제약정, 색 = 24시간 가격 변화(±5%에서 가장 진함)
+export function marketMap(el, items, onPick) {
+  mount(el, () => {
+    const W = el.clientWidth, H = W < 560 ? 320 : 340;
+    el.style.height = `${H}px`;
+    fill(el, mapTiles(items, W, H).map(({ item: d, x, y, w, h: hh }) => {
+      const box = `left:${x}px;top:${y}px;width:${w}px;height:${hh}px;`;
+      if (d.rest) return h('div', { class: 'tile rest', style: box }, hh > 24 && w > 62 && h('span', null, `그 밖 ${d.rest.length}개`));
+      const size = w > 150 && hh > 110 ? 'big' : w > 76 && hh > 48 ? 'mid' : 'small', p = Math.round(Math.min(1, Math.abs(d.chg ?? 0) / 5) * 58 + 8);
+      return h('button', { class: `tile ${size}`, style: `${box}--fill:var(--${d.chg > 0 ? 'up' : d.chg < 0 ? 'down' : 'line'}-fill, var(--line));--mix:${p}%`, 'aria-label': `${d.name}, 24시간 ${fmtPct(d.chg)}, 미결제약정 ${fmtUsd(d.v)}`, title: `${d.name} ${fmtPct(d.chg)}, OI ${fmtUsd(d.v)}`, on: { click: () => onPick(d.id) } },
+        h('b', size === 'small' ? { style: `font-size:${Math.max(9, Math.min(11, (w - 10) / (d.id.length * 0.74)))}px` } : null, size === 'small' ? d.id : d.name.replace(/ \(.*\)$/, '')), hh > 38 && w > 42 && h('span', null, fmtPct(d.chg)), size === 'big' && h('small', null, `OI ${fmtUsd(d.v)}`));
+    }));
+  });
+}
+
+// 표 안의 작은 추세선
+export function spark(v, { W = 64, H = 24 } = {}) {
+  if (!(v?.length > 2)) return '–';
+  const lo = Math.min(...v), hi = Math.max(...v), y = (p) => 2 + (1 - (p - lo) / (hi - lo || 1)) * (H - 4), chg = (v.at(-1) / v[0] - 1) * 100;
+  return s('svg', { class: 'spark', width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `7일 ${fmtPct(chg)}` }, s('path', { d: `M${v.map((p, i) => `${((i / (v.length - 1)) * W).toFixed(1)},${y(p).toFixed(1)}`).join('L')}`, fill: 'none', stroke: chg >= 0 ? 'var(--up-fill)' : 'var(--down-fill)', 'stroke-width': 1.75, 'stroke-linejoin': 'round' }));
 }
 
 // 시간에 따른 선. series가 여럿이면 색으로 나눈다.
