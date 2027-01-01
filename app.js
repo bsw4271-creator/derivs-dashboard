@@ -6,19 +6,21 @@ import { fromDeribit, unpackOcc, optionSummary, compactChain } from './lib/optio
 import { unseal } from './lib/seal.js';
 import { signalRow, FIELDS } from './lib/signals.js';
 import { h, fill, fmtK, fmtPx, fmtUsd, fmtPct, fmtQty, tone, time, full } from './format.js';
-import { heatmap, liqBars, timeChart, whaleChart, smile, rampCss, redrawAll } from './charts.js';
+import { heatmap, liqBars, split, marketMap, spark, timeChart, whaleChart, smile, rampCss, redrawAll } from './charts.js';
 
 const $ = (id) => document.getElementById(id);
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('derivs.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('derivs.' + k, JSON.stringify(v)); } catch { /* 저장이 막힌 환경 */ } } };
 const client = makeClient({ timeout: 12000, retries: 1, wait: 700 });
 const TABS = ['liq', 'oi', 'options', 'board', 'bots'];
-const st = { id: byId[store.get('id')] ? store.get('id') : 'BTC', hours: store.get('hours', 168), tab: 'liq', live: MODE === 'live', board: null, boardAt: 0, hist: new Map(), opt: new Map(), done: new Map(), flow: new Map(), signals: null, hl: null, expiry: null, allStrikes: false, sort: ['oiUsd', -1], busy: 0 };
+const st = { id: byId[store.get('id')] ? store.get('id') : 'BTC', hours: store.get('hours', 168), tab: 'liq', live: MODE === 'live', board: null, boardAt: 0, hist: new Map(), opt: new Map(), done: new Map(), flow: new Map(), signals: null, hl: null, expiry: null, allStrikes: false, sort: ['oiUsd', -1], group: store.get('group', 'all'), spark: null, busy: 0 };
+const small = matchMedia('(max-width: 600px)');
 const exp = (d) => d.slice(5).split('-').map(Number).join('/'); // 만기일은 시차로 바꾸지 않고 현지 날짜 그대로
 const color = Object.fromEntries(VENUES.map(([v], i) => [v, `var(--v${i + 1})`])), vname = Object.fromEntries(VENUES);
 
 // ── 읽기 ─────────────────────────────────────────
 const saved = async (f) => { const r = await fetch(DATA + f, { cache: 'no-cache' }); if (!r.ok) throw new Error(`${f} ${r.status}`); return r.json(); };
 const quiet = (p) => p.catch(() => null);
+const hot = (f) => Math.abs(f ?? 0) >= 0.03; // 8시간 펀딩이 흔한 기본값(0.01%)의 세 배 이상
 
 async function loadBoard() {
   if (st.live) {
@@ -117,7 +119,7 @@ function drawLead() {
   const fact = (t, v, sub, cls) => h('div', null, h('dt', null, t), h('dd', { class: cls }, v, h('small', null, sub)));
   fill($('facts'),
     fact('미결제약정', fmtUsd(s.oiUsd), `24시간 ${fmtPct(s.oiChg24hPct)}, 4시간 ${fmtPct(s.oiChg4hPct)}`),
-    fact('펀딩비 (8시간)', s.funding8hPct == null ? '–' : fmtPct(s.funding8hPct, 3), s.funding8hPct > 0 ? '롱이 숏에게 냄' : s.funding8hPct < 0 ? '숏이 롱에게 냄' : '거의 0'),
+    fact('펀딩비 (8시간)', s.funding8hPct == null ? '–' : fmtPct(s.funding8hPct, 3), `${s.funding8hPct > 0 ? '롱이 숏에게 냄' : s.funding8hPct < 0 ? '숏이 롱에게 냄' : '거의 0'}${hot(s.funding8hPct) ? ', 평소보다 큼' : ''}`, hot(s.funding8hPct) ? 'warn' : null),
     fact('실제 청산 (24시간)', l ? fmtUsd(l.longUsd + l.shortUsd) : '–', l ? `롱 ${fmtUsd(l.longUsd)}, 숏 ${fmtUsd(l.shortUsd)}` : ''),
     fact('큰손 청산가 (실측)', w ? (wb ? `아래 ${fmtPct(wb.distPct)}` : wa ? `위 ${fmtPct(wa.distPct)}` : '–') : '–', w ? [wb && fmtUsd(wb.usd), wa && (wb ? `위 ${fmtPct(wa.distPct)} ${fmtUsd(wa.usd)}` : fmtUsd(wa.usd))].filter(Boolean).join(', ') : '하이퍼리퀴드 수집 전'));
 }
@@ -130,7 +132,10 @@ function drawLiq() {
   const s = r.summary, e = s.liqEst, cols = r.model.cols.slice(-st.hours), marks = [e.nearAbove, e.nearBelow].filter(Boolean);
   heatmap($('heat'), { bars: r.bars, model: { grid: r.model.grid, cols }, factor: r.factor, price: s.price, marks, label: `${a.name} 청산 히트맵. ${headline(a, s)}` });
   fill($('heat-legend'), h('li', null, '옅음', h('i', { class: 'ramp', style: `background:${rampCss()}` }), '두꺼움'), h('li', null, h('i', { style: 'background:var(--up-fill)' }), '지금 위쪽: 숏 청산'), h('li', null, h('i', { style: 'background:var(--down-fill)' }), '지금 아래쪽: 롱 청산'));
-  liqBars($('liqbars'), r.bars.slice(-st.hours).map((b) => ({ t: b.t, l: b.liq?.[0] ?? 0, s: b.liq?.[1] ?? 0 })));
+  const liq = r.bars.slice(-st.hours).map((b) => ({ t: b.t, l: b.liq?.[0] ?? 0, s: b.liq?.[1] ?? 0 })), L = liq.reduce((z, x) => z + x.l, 0), S = liq.reduce((z, x) => z + x.s, 0);
+  $('liq-range').textContent = `게이트, 최근 ${st.hours / 24}일`;
+  fill($('liq-sum'), h('div', { class: 'sides' }, h('div', null, h('span', null, '롱 청산'), h('strong', { class: 'down' }, fmtUsd(L))), h('div', null, h('span', null, '숏 청산'), h('strong', { class: 'up' }, fmtUsd(S)))), L + S > 0 && split(L, S));
+  $('liqbars').hidden = !(L + S); $('liq-note').hidden = !(L + S && liqBars($('liqbars'), liq));
   const both = (list, near) => (near && !list.some((x) => Math.abs(x.price / near.price - 1) < 0.006) ? [...list, near] : list).slice().sort((x, y) => y.price - x.price);
   const row = (x, side) => h('tr', null, h('td', null, h('span', { class: side > 0 ? 'up' : 'down' }, side > 0 ? '위' : '아래'), ` ${fmtPx(x.price)}`), h('td', null, fmtPct(x.distPct)), h('td', null, fmtUsd(x.usd)));
   fill($('clusters'), h('thead', null, h('tr', null, h('th', null, '가격'), h('th', null, '거리'), h('th', null, '예상 청산'))), h('tbody', null, both(e.above, e.nearAbove).map((x) => row(x, 1)), h('tr', { class: 'now' }, h('td', null, `지금 ${fmtPx(s.price)}`), h('td'), h('td')), both(e.below, e.nearBelow).map((x) => row(x, -1))));
@@ -206,16 +211,34 @@ function drawLock(box, why) {
 // ── 탭 4: 전체 표 ────────────────────────────────────
 function drawBoard() {
   const cell = (x) => (x ? [fmtPx(x.price), ' ', h('span', { class: 'dim' }, fmtPct(x.distPct))] : '–');
-  const COLS = [['name', '종목'], ['price', '가격'], ['chg24hPct', '24시간'], ['oiUsd', 'OI'], ['oiChg24hPct', 'OI 24시간'], ['funding8hPct', '펀딩'], ['below', '아래 밀집'], ['above', '위 밀집'], ['pc', '풋/콜']];
-  const rows = ASSETS.map((a) => {
+  if (!GROUPS.some(([g]) => g === st.group)) st.group = 'all';
+  const rows = ASSETS.filter((a) => st.group === 'all' || a.group === st.group).map((a) => {
     const r = st.done.has(a.id) || !st.signals ? rowOf(a.id) : st.signals.assets[a.id], p = boardPrice(a.id), usd = st.live ? Object.values(venuesOf(a.id)).reduce((s, v) => s + (v.usd || 0), 0) : null;
-    return { a, name: a.name, price: p?.px ?? r?.price, chg24hPct: p?.chg ?? r?.chg24hPct, oiUsd: usd || r?.oiUsd, oiChg24hPct: st.done.has(a.id) || r?.oiChgVenues?.includes('binance') ? r?.oiChg24hPct : st.flow.get(a.id)?.v, funding8hPct: r?.funding8hPct, b: r?.liqEst?.nearBelow, u: r?.liqEst?.nearAbove, below: r?.liqEst?.nearBelow?.distPct, above: r?.liqEst?.nearAbove?.distPct, pc: r?.options?.pcOi, weak: r?.liqEst?.skill < 0.15 };
+    const sp = st.spark?.[a.id], lq = r?.liq24h;
+    return { a, sp, lq, chg7d: sp?.length > 2 ? sp.at(-1) / sp[0] - 1 : null, liq: lq ? lq.longUsd + lq.shortUsd : null, name: a.name, price: p?.px ?? r?.price, chg24hPct: p?.chg ?? r?.chg24hPct, oiUsd: usd || r?.oiUsd, oiChg24hPct: st.done.has(a.id) || r?.oiChgVenues?.includes('binance') ? r?.oiChg24hPct : st.flow.get(a.id)?.v, funding8hPct: r?.funding8hPct, b: r?.liqEst?.nearBelow, u: r?.liqEst?.nearAbove, below: r?.liqEst?.nearBelow?.distPct, above: r?.liqEst?.nearAbove?.distPct, pc: r?.options?.pcOi, weak: r?.liqEst?.skill < 0.15 };
   });
+  const open = (id) => { pick(id); go('liq'); scrollTo({ top: 0 }); };
+  fill($('board-groups'), [['all', '전체'], ...GROUPS].map(([g, name]) => h('button', { 'aria-pressed': g === st.group, on: { click: () => { st.group = g; store.set('group', g); drawBoard(); } } }, name)));
+  marketMap($('map'), rows.map((r) => ({ id: r.a.id, name: r.name, v: r.oiUsd, chg: r.chg24hPct })), open);
   const [key, dir] = st.sort;
   rows.sort((x, y) => (key === 'name' ? x.name.localeCompare(y.name, 'ko') * -dir : ((x[key] ?? -Infinity) - (y[key] ?? -Infinity)) * dir));
+  const narrow = small.matches, short = (s) => (narrow ? s.replace(/ \(.*\)$/, '') : s), fund = (f) => (f == null ? '–' : fmtPct(f, 3));
+  // [정렬 기준, 제목, 내용, 칸의 글자 모양]. 폰에서는 OI와 24시간 변화를 앞 칸에 겹쳐 펀딩과 청산까지 한 화면에 보이게 한다.
+  const COLS = [
+    [narrow ? 'oiUsd' : 'name', narrow ? '종목, OI' : '종목', (r) => h('button', { style: 'min-height:32px;font-weight:600;text-align:left', on: { click: () => open(r.a.id) } }, short(r.name), narrow && h('small', { class: 'dim' }, fmtUsd(r.oiUsd)))],
+    narrow ? ['chg24hPct', '24시간', (r) => [fmtPx(r.price), h('small', { class: tone(r.chg24hPct) }, fmtPct(r.chg24hPct))]] : ['price', '가격', (r) => fmtPx(r.price)],
+    !narrow && ['chg24hPct', '24시간', (r) => fmtPct(r.chg24hPct), (r) => tone(r.chg24hPct)],
+    st.spark && ['chg7d', '7일', (r) => spark(r.sp, narrow ? { W: 50 } : {})],
+    !narrow && ['oiUsd', 'OI', (r) => fmtUsd(r.oiUsd)],
+    ['funding8hPct', '펀딩', (r) => fund(r.funding8hPct), (r) => hot(r.funding8hPct) && 'warn'],
+    ['liq', narrow ? '청산' : '24시간 청산', (r) => (r.liq == null ? '–' : [fmtUsd(r.liq), r.liq > 0 && split(r.lq.longUsd, r.lq.shortUsd, 'mini')])],
+    ['oiChg24hPct', 'OI 24시간', (r) => fmtPct(r.oiChg24hPct)],
+    ['below', '아래 밀집', (r) => cell(r.b), (r) => r.weak && 'dim'], ['above', '위 밀집', (r) => cell(r.u), (r) => r.weak && 'dim'],
+    ['pc', '풋/콜', (r) => r.pc ?? '–'],
+  ].filter(Boolean);
   fill($('board-table'),
     h('thead', null, h('tr', null, COLS.map(([k, t]) => h('th', { 'aria-sort': k === key ? (dir < 0 ? 'descending' : 'ascending') : null }, h('button', { on: { click: () => { st.sort = [k, k === key ? -dir : -1]; drawBoard(); } } }, t, k === key && (dir < 0 ? ' ↓' : ' ↑')))))),
-    h('tbody', null, rows.map((r) => h('tr', null, h('td', null, h('button', { style: 'min-height:32px;font-weight:600;text-align:left', on: { click: () => { pick(r.a.id); go('liq'); scrollTo({ top: 0 }); } } }, r.name)), h('td', null, fmtPx(r.price)), h('td', { class: tone(r.chg24hPct) }, fmtPct(r.chg24hPct)), h('td', null, fmtUsd(r.oiUsd)), h('td', null, fmtPct(r.oiChg24hPct)), h('td', null, r.funding8hPct == null ? '–' : fmtPct(r.funding8hPct, 3)), h('td', r.weak ? { class: 'dim' } : null, cell(r.b)), h('td', r.weak ? { class: 'dim' } : null, cell(r.u)), h('td', null, r.pc ?? '–')))));
+    h('tbody', null, rows.map((r) => h('tr', null, COLS.map(([, , body, cls]) => h('td', { class: cls?.(r) || null }, body(r)))))));
   $('board-note').textContent = st.calc ? `계산 중 ${Math.min(st.calc, ASSETS.length)}/${ASSETS.length}` : '';
 }
 // 수집기 자료가 없거나 오래됐으면 모든 종목을 이 기기에서 직접 계산한다.
@@ -281,8 +304,8 @@ function go(tab, push = true) {
 }
 async function refresh() {
   await work(async () => {
-    const [sig, hl] = await Promise.all([quiet(saved('signals.json')), quiet(saved('hl.json'))]);
-    if (sig) st.signals = sig; if (hl) st.hl = hl.assets;
+    const [sig, hl, sp] = await Promise.all([quiet(saved('signals.json')), quiet(saved('hl.json')), quiet(saved('spark.json'))]);
+    if (sig) st.signals = sig; if (hl) st.hl = hl.assets; if (sp) st.spark = sp.assets;
     await loadUsSummary();
     await loadBoard(); st.ready = true; drawPickers(); drawLead(); await openAsset();
     if (st.tab === 'board') { drawBoard(); fillBoard(); }
@@ -294,6 +317,7 @@ $('tabs').addEventListener('keydown', (e) => { const d = { ArrowRight: 1, ArrowL
 $('range').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; st.hours = +b.dataset.h; store.set('hours', st.hours); drawLiq(); });
 $('live').addEventListener('click', () => { if (!st.busy) refresh(); });
 addEventListener('hashchange', () => go(location.hash.slice(1), false));
+small.addEventListener('change', () => { if (st.tab === 'board') drawBoard(); });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', redrawAll);
 new MutationObserver(() => { redrawAll(); if (st.tab === 'liq') drawLiq(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 // 켜 둔 동안 5분마다 새로 읽는다

@@ -9,6 +9,7 @@
   --down: light-dark(#cf2f37, #f0666a);
   --up-fill: light-dark(#2aa14a, #2f9e4d);
   --down-fill: light-dark(#e2484d, #d9545a);
+  --warn: light-dark(#a84e00, #f0ad3c);
   --key: light-dark(#2f35d6, #8f9bff);
   --v1: light-dark(#257de0, #338ced);
   --v2: light-dark(#f47230, #e76624);
@@ -28,7 +29,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .wrap { max-width: 1240px; margin: 0 auto; padding: 0 16px; }
 h1, h2, h3, p { margin: 0; }
 .num { font-variant-numeric: tabular-nums; }
-.up { color: var(--up); } .down { color: var(--down); } .dim { color: var(--ink2); }
+.up { color: var(--up); } .down { color: var(--down); } .dim { color: var(--ink2); } .warn { color: var(--warn); font-weight: 600; }
 
 /* 머리 */
 .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0 6px; }
@@ -55,7 +56,7 @@ h1, h2, h3, p { margin: 0; }
 .lead .px strong { font-size: 22px; font-weight: 700; }
 .lead h1 { margin-top: 6px; max-width: 24em; font-size: clamp(25px, 5.6vw, 40px); line-height: 1.24; font-weight: 750; letter-spacing: -0.02em; text-wrap: balance; }
 .lead p { margin-top: 10px; max-width: 46em; color: var(--ink2); }
-.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; margin: 18px 0 6px; }
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; margin: 18px 0 16px; }
 .facts dt { font-size: 14px; color: var(--ink2); }
 .facts dd { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.35; }
 .facts small { display: block; font-size: 14px; font-weight: 400; color: var(--ink2); }
@@ -92,6 +93,31 @@ svg text { font: 13px 'Pretendard Variable', Pretendard, sans-serif; fill: var(-
 .duo { display: grid; gap: 8px 40px; }
 @media (min-width: 980px) { .duo { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; } .duo h3:first-child { margin-top: 0; } }
 
+/* 롱·숏 합계와 비율 */
+.sides { display: flex; justify-content: space-between; gap: 16px; font-variant-numeric: tabular-nums; }
+.sides div:last-child { text-align: right; }
+.sides span { display: block; font-size: 14px; color: var(--ink2); }
+.sides strong { font-size: 22px; line-height: 1.35; font-weight: 700; }
+.split { display: flex; gap: 2px; height: 8px; margin: 6px 0 12px; }
+.split i { min-width: 2px; border-radius: 2px; }
+.split .l { background: var(--down-fill); } .split .s { background: var(--up-fill); }
+.split.mini { width: 72px; height: 5px; margin: 3px 0 0 auto; }
+
+/* 전체 종목 지도 */
+.pills { margin-bottom: 8px; }
+.pills button { flex: none; min-height: 40px; padding: 0 12px; border-radius: 20px; font-size: 14px; color: var(--ink2); }
+.pills button[aria-pressed='true'] { background: var(--panel); color: var(--ink); font-weight: 700; }
+.tile { position: absolute; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; overflow: hidden; padding: 5px 7px; border: 1px solid var(--bg); border-radius: 5px; background: color-mix(in srgb, var(--fill) var(--mix), var(--bg)); background-clip: padding-box; text-align: left; line-height: 1.3; font-size: 12px; font-variant-numeric: tabular-nums; }
+.tile b, .tile span, .tile small { max-width: 100%; overflow: hidden; white-space: nowrap; }
+.tile b { font-weight: 600; }
+.tile.small { padding: 4px; font-size: 11px; }
+.tile.mid { font-size: 14px; }
+.tile.big { padding: 10px 12px; font-size: 17px; } .tile.big small { margin-top: auto; font-size: 13px; }
+.tile.rest { align-items: center; justify-content: center; background: var(--panel); color: var(--ink2); }
+.tile:focus-visible { z-index: 1; outline-offset: -2px; }
+.legend .chg { background: linear-gradient(90deg, color-mix(in srgb, var(--down-fill) 66%, var(--bg)), color-mix(in srgb, var(--down-fill) 8%, var(--bg)) 50%, color-mix(in srgb, var(--up-fill) 8%, var(--bg)) 50%, color-mix(in srgb, var(--up-fill) 66%, var(--bg))); }
+.spark { display: inline-block; vertical-align: middle; }
+
 /* 표 */
 table { width: 100%; border-collapse: collapse; font-size: 15px; }
 th { padding: 8px 6px; text-align: right; font-size: 13px; font-weight: 500; color: var(--ink2); border-bottom: 1px solid var(--line); white-space: nowrap; }
@@ -101,7 +127,14 @@ th:last-child, td:last-child { padding-right: 0; }
 .scrollx { overflow-x: auto; margin: 0 -16px; padding: 0 16px; }
 th button { min-height: 32px; font-size: 13px; color: inherit; }
 th[aria-sort] button { color: var(--ink); font-weight: 700; }
-#board-table td:first-child, #board-table th:first-child { position: sticky; left: -16px; padding-left: 16px; background: var(--bg); }
+#board-table { margin: 12px 0 0 -16px; width: calc(100% + 16px); }
+#board-table td:first-child, #board-table th:first-child { position: sticky; left: -16px; z-index: 1; padding-left: 16px; background: var(--bg); }
+#board-table th, #board-table td { padding-inline: 8px; }
+#board-table th:last-child, #board-table td:last-child { padding-right: 0; }
+#board-table td small { display: block; font-size: 13px; font-weight: 400; line-height: 1.35; }
+@media (max-width: 600px) { #board-table th, #board-table td { padding-inline: 5px; } #board-table td { font-size: 14px; } #board-table td:first-child, #board-table th:first-child { padding-left: 16px; } .split.mini { width: 54px; } }
+@media (min-width: 1100px) { #board-table { margin-left: 0; width: 100%; } #board-table td:first-child, #board-table th:first-child { left: 0; padding-left: 0; } }
+@media (hover: hover) { #board-table tbody tr:hover td { background: var(--panel); } }
 tr.now td { border-bottom: 2px solid var(--ink); }
 .bar { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 40px; font-size: 15px; }
 .bar i { display: block; height: 14px; border-radius: 0 4px 4px 0; }
